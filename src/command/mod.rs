@@ -52,7 +52,7 @@ pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
         }
         let llm = get_llm(&config);
         let default_sys = default_sys_prompt();
-        let sys = system_prompt.as_deref().unwrap_or_else(default_sys_prompt);
+        let sys = system_prompt.as_deref().unwrap_or(default_sys.as_str());
         return match llm.chat(sys, vec![&user_prompt]).await {
             Ok(o) => {
                 echo!(o);

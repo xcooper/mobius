@@ -1,5 +1,5 @@
 use log::debug;
-use rig::{completion::ToolDefinition, tool::Tool};
+use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -54,30 +54,34 @@ impl Tool for CheckCmdExist {
     type Args = CheckCmdExistArgs;
     type Output = CheckCmdExistResp;
 
-    async fn definition(&self, _prompt: String) -> ToolDefinition {
-        ToolDefinition {
-            name: self.name(),
-            description: "Checks if all given commands exist in the system's PATH. Returns true if all commands are found, false otherwise.".to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "cmds": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "An array of command names to check for existence."
-                    },
-                    "shell": {
-                        "type": "string",
-                        "enum": ["Zsh", "Bash", "PowerShell"],
-                        "description": "The shell the command runs in.",
-                    }
-                },
-                "required": ["cmds", "shell"]
-            }),
-        }
+    fn description(&self) -> String {
+        "Checks if all given commands exist in the system's PATH. Returns true if all commands are found, false otherwise.".to_string()
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    fn parameters(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "cmds": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "An array of command names to check for existence."
+                },
+                "shell": {
+                    "type": "string",
+                    "enum": ["Zsh", "Bash", "PowerShell"],
+                    "description": "The shell the command runs in.",
+                }
+            },
+            "required": ["cmds", "shell"]
+        })
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let cmds = &args.cmds;
         let shell = &args.shell;
         let mut all_results = HashMap::new();

@@ -4,19 +4,19 @@ version = "0.1.2"
 edition = "2021"
 
 [dependencies]
-clap = { version = "4.6.0", features = ["derive"] }
-serde = { version = "1.0.228", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 simple_logger = "5.2.0"
-toml = "0.9.12"
-log = "0.4.29"
-tokio = { version = "1.50.0", features = ["full"] }
-async-trait = "0.1.89"
-rig-core = "0.33.0"
-serde_json = "1.0.149"
-anyhow = "1.0.102"
+toml = "1.2.3"
+log = "0.4.35"
+tokio = { version = "1.54.2", features = ["full"] }
+async-trait = "0.1.92"
+rig = { package = "rig-core", version = "0.47.2", features = ["reqwest"] }
+serde_json = "1.0.157"
+anyhow = "1.0.105"
 
 [profile.dev]
 split-debuginfo = "packed"
 
 [dev-dependencies]
-rand = "0.9.2"
+rand = "0.10.5"
