@@ -1,4 +1,4 @@
-FROM rust:1.89.0 AS builder
+FROM rust:1.100.1 AS builder
 ARG PWSH_DNLD_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.5.3/powershell-7.5.3-linux-arm64.tar.gz
 ENV RUST_BACKTRACE=1
 ENV DEBUG=1
