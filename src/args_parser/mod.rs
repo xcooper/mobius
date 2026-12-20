@@ -53,4 +53,19 @@ pub enum Commands {
         )]
         hot_key: Option<HotKey>,
     },
+    #[command(about = "Manage the background daemon that talks to the AI provider")]
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DaemonAction {
+    #[command(about = "Run the daemon in the foreground (other commands start it when needed)")]
+    Run,
+    #[command(about = "Show whether the daemon is running")]
+    Status,
+    #[command(about = "Stop the daemon")]
+    Stop,
 }

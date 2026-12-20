@@ -1,15 +1,19 @@
 use std::{error::Error, fmt::Display};
 
 pub mod args_parser;
+pub mod client;
 pub mod command;
 pub mod config;
+pub mod daemon;
 pub mod llm;
 pub mod model;
+pub mod proto;
+pub mod server;
 pub mod utils;
 
 macro_rules! echo {
     ($arg:expr) => {
-        println!("{}", $arg);
+        println!("{}", $arg)
     };
 }
 

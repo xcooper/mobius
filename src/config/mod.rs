@@ -4,7 +4,7 @@ use std::env;
 use std::fs::write;
 use std::fs::{create_dir_all, read_to_string};
 use std::io::{Error, ErrorKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use toml::{from_str, to_string};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -34,12 +34,7 @@ pub fn default_config() -> Config {
     }
 }
 
-pub async fn load_config() -> Result<Config, Error> {
-    let cfg_path = get_config_path()?;
-    load_config_from(&cfg_path).await
-}
-
-async fn load_config_from(cfg_path: &PathBuf) -> Result<Config, Error> {
+pub async fn load_config_from(cfg_path: &Path) -> Result<Config, Error> {
     let content = read_to_string(cfg_path)?;
     let toml_parsing: Result<Config, toml::de::Error> = from_str(&content);
     toml_parsing.map_err(|e| Error::new(ErrorKind::InvalidData, e))

@@ -64,6 +64,23 @@ You can also use it with other commands. For example, to ask the AI to explain a
 ls -l | mobius chat --prompt "Explain what these file permissions mean"
 ```
 
+## Daemon
+
+`mobius chat` (and so auto-completion) is answered by a background daemon, which calls the AI provider. The first command that needs the daemon starts it, and it runs until you stop it. After an upgrade, the next command replaces the old daemon.
+
+```bash
+mobius daemon status  # show whether it is running
+mobius daemon stop    # stop it, the next chat starts it again
+mobius daemon run     # run it in the foreground, for debugging
+```
+
+The daemon reads the config file for every request, so `mobius init` takes effect immediately. Run `mobius daemon stop` after:
+
+* changing environment variables such as `HTTPS_PROXY`, because the daemon keeps those it was started with
+* rebuilding mobius from source without changing its version
+
+Clients talk to the daemon through gRPC ([mobius.proto](proto/mobius/v1/mobius.proto)) on a random port of `127.0.0.1`. The port and the secret token that every call needs are in `daemon/daemon.json` next to the config file, and the log is in `daemon/daemon.log`.
+
 ## Config File
 
 ### Location

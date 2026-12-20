@@ -1,12 +1,11 @@
-use crate::args_parser::{Commands, ParsedArgs};
-use crate::config::{default_config, load_config, save_config};
-use crate::llm::get_llm;
-use crate::model::{HotKey, Shell, OS};
-use crate::utils::local_env::{get_cwd, get_os, get_shell};
-use crate::{echo, CommandExecutionError};
+use crate::args_parser::{Commands, DaemonAction, ParsedArgs};
+use crate::config::{default_config, save_config};
+use crate::model::{HotKey, Shell};
+use crate::proto::{ChatRequest, ClientContext};
+use crate::utils::local_env::{get_cwd, get_shell};
+use crate::{client, echo, server, CommandExecutionError};
 use std::env;
 use std::io::{stdin, Read};
-use std::rc::Rc;
 
 pub async fn do_init(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
     let cmd = &args.command;
@@ -34,14 +33,10 @@ pub async fn do_init(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
 }
 
 pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
-    let cmd = &args.command;
-    let config = load_config()
-        .await
-        .map_err(|e| CommandExecutionError::new(format!("can not load config: {}", e)))?;
     if let Commands::Chat {
         prompt,
         system_prompt,
-    } = cmd
+    } = &args.command
     {
         let mut user_prompt = String::from(prompt);
         if prompt == "-" {
@@ -50,18 +45,50 @@ pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
                 .read_to_string(&mut user_prompt)
                 .map_err(|_| CommandExecutionError::new("can not read stdin"))?;
         }
-        let llm = get_llm(&config);
-        let default_sys = default_sys_prompt();
-        let sys = system_prompt.as_deref().unwrap_or(default_sys.as_str());
-        return match llm.chat(sys, vec![&user_prompt]).await {
-            Ok(o) => {
-                echo!(o);
-                Ok(())
-            }
-            Err(e) => Err(CommandExecutionError::new(format!("{:?}", e))),
+        let request = ChatRequest {
+            prompt: user_prompt,
+            system_prompt: system_prompt.clone(),
+            context: Some(caller_context()),
         };
+        let reply = client::chat(request)
+            .await
+            .map_err(|e| CommandExecutionError::new(format!("{:#}", e)))?;
+        echo!(reply);
+        return Ok(());
     }
     Err(CommandExecutionError::new("invalid command"))
+}
+
+pub async fn do_daemon(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
+    let Commands::Daemon { action } = &args.command else {
+        return Err(CommandExecutionError::new("invalid command"));
+    };
+    let result = match action {
+        DaemonAction::Run => server::run().await,
+        DaemonAction::Status => client::status().await.map(|status| match status {
+            Some(s) => echo!(format!(
+                "running (pid {}, version {}, port {})",
+                s.pid, s.version, s.port
+            )),
+            None => echo!("not running"),
+        }),
+        DaemonAction::Stop => client::stop().await.map(|stopped| {
+            echo!(if stopped { "stopped" } else { "not running" });
+        }),
+    };
+    result.map_err(|e| CommandExecutionError::new(format!("{:#}", e)))
+}
+
+/// What the daemon needs to know about the terminal this command runs in.
+fn caller_context() -> ClientContext {
+    let shell: &str = get_shell().map(Shell::into).unwrap_or("unknown");
+    ClientContext {
+        cwd: get_cwd()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "unknown".to_string()),
+        shell: shell.to_string(),
+        path: env::var("PATH").unwrap_or_default(),
+    }
 }
 
 pub async fn do_autocomplete(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
@@ -111,19 +138,6 @@ pub async fn do_autocomplete(args: &ParsedArgs) -> Result<(), CommandExecutionEr
         };
     }
     Err(CommandExecutionError::new("invalid command"))
-}
-
-fn default_sys_prompt() -> Box<String> {
-    let os_str: &str = get_os().map(OS::into).unwrap_or("unknown");
-    let shell_str: &str = get_shell().map(Shell::into).unwrap_or("unknown");
-    let cwd_str = get_cwd().map(|p| format!("{:?}", p)).unwrap();
-    let def_sys = format!(
-        "You are a {} command expert on {}. The current directory is {}.",
-        shell_str,
-        os_str,
-        cwd_str,
-    );
-    Box::new(def_sys)
 }
 
 fn fix_eof(file_content: &str, os: &str) {

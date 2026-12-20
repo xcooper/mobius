@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
-simple_logger = "5.2.0"
+simple_logger = { version = "5.2.0", features = ["stderr"] }
 toml = "1.2.3"
 log = "0.4.35"
 tokio = { version = "1.54.2", features = ["full"] }
@@ -14,9 +14,17 @@ async-trait = "0.1.92"
 rig = { package = "rig-core", version = "0.47.2", features = ["reqwest"] }
 serde_json = "1.0.157"
 anyhow = "1.0.105"
+tonic = "0.14.11"
+tonic-prost = "0.14.11"
+prost = "0.14.6"
+rand = "0.10.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[build-dependencies]
+tonic-prost-build = "0.14.11"
+protox = "0.10.0"
 
 [profile.dev]
 split-debuginfo = "packed"
-
-[dev-dependencies]
-rand = "0.10.5"

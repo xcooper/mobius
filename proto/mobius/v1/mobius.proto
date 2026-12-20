@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package mobius.v1;
+
+// Served by the local mobius daemon. Every call must carry the token from
+// daemon.json in the `x-mobius-token` metadata entry.
+service Mobius {
+  // Ping and Shutdown let a client replace a daemon of another version, so
+  // they must stay compatible across releases.
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+
+  rpc Chat(ChatRequest) returns (ChatResponse);
+}
+
+message PingRequest {}
+
+message PingResponse {
+  string version = 1;
+  uint32 pid = 2;
+}
+
+message ShutdownRequest {}
+
+message ShutdownResponse {}
+
+// The caller's environment. The daemon's own belongs to whichever terminal
+// happened to start it.
+message ClientContext {
+  string cwd = 1;
+  string shell = 2;
+  string path = 3;
+}
+
+message ChatRequest {
+  string prompt = 1;
+  // Replaces the default system prompt.
+  optional string system_prompt = 2;
+  ClientContext context = 3;
+}
+
+message ChatResponse {
+  string text = 1;
+}
