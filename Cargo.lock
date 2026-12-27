@@ -1225,6 +1225,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "libc",
  "log",
  "prost",
  "protox",

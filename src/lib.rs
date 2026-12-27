@@ -9,6 +9,7 @@ pub mod llm;
 pub mod model;
 pub mod proto;
 pub mod server;
+pub mod session;
 pub mod utils;
 
 macro_rules! echo {

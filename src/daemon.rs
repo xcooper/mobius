@@ -1,9 +1,10 @@
 //! Files through which clients find the daemon, shared by both sides.
 
-use crate::config::get_config_path;
-use anyhow::{anyhow, Context, Result};
+use crate::config::get_config_dir;
+use crate::utils::fs::private_options;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -25,11 +26,7 @@ pub struct DaemonDir {
 impl DaemonDir {
     /// Opens the daemon directory next to the config file, creating it if needed.
     pub fn open() -> Result<Self> {
-        let config_path = get_config_path()?;
-        let parent = config_path
-            .parent()
-            .ok_or_else(|| anyhow!("the config path has no parent directory"))?;
-        let dir = parent.join("daemon");
+        let dir = get_config_dir()?.join("daemon");
         Self::open_at(dir.clone()).with_context(|| format!("can not prepare {}", dir.display()))
     }
 
@@ -135,18 +132,6 @@ impl DaemonDir {
             _ => Ok(()),
         }
     }
-}
-
-/// Options that create files only the current user can read.
-fn private_options() -> OpenOptions {
-    #[allow(unused_mut)]
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
 }
 
 #[cfg(test)]

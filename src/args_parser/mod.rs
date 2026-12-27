@@ -39,6 +39,13 @@ pub enum Commands {
         prompt: String,
         #[arg(short, long, help = "The system prompt")]
         system_prompt: Option<String>,
+        #[arg(
+            long,
+            help = "The conversation to continue. Defaults to $MOBIUS_SESSION, else to the current terminal"
+        )]
+        session: Option<String>,
+        #[arg(long, help = "Clear the conversation before this prompt")]
+        new_session: bool,
     },
     #[command(
         arg_required_else_help = false,

@@ -2,6 +2,7 @@ use crate::args_parser::{Commands, DaemonAction, ParsedArgs};
 use crate::config::{default_config, save_config};
 use crate::model::{HotKey, Shell};
 use crate::proto::{ChatRequest, ClientContext};
+use crate::session::{validate_name, DEFAULT_SESSION};
 use crate::utils::local_env::{get_cwd, get_shell};
 use crate::{client, echo, server, CommandExecutionError};
 use std::env;
@@ -36,6 +37,8 @@ pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
     if let Commands::Chat {
         prompt,
         system_prompt,
+        session,
+        new_session,
     } = &args.command
     {
         let mut user_prompt = String::from(prompt);
@@ -49,6 +52,8 @@ pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
             prompt: user_prompt,
             system_prompt: system_prompt.clone(),
             context: Some(caller_context()),
+            session: Some(session_name(session.as_deref())),
+            reset_session: *new_session,
         };
         let reply = client::chat(request)
             .await
@@ -77,6 +82,51 @@ pub async fn do_daemon(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
         }),
     };
     result.map_err(|e| CommandExecutionError::new(format!("{:#}", e)))
+}
+
+/// The session a chat continues: the one named, else `MOBIUS_SESSION`, else the
+/// current terminal's. The daemon rejects a name that is not valid.
+fn session_name(named: Option<&str>) -> String {
+    named
+        .map(str::to_string)
+        .or_else(|| env::var("MOBIUS_SESSION").ok().filter(|s| !s.is_empty()))
+        .or_else(terminal_session)
+        .unwrap_or_else(|| DEFAULT_SESSION.to_string())
+}
+
+/// The terminal's device name, such as `dev_ttys003`. `None` if no standard
+/// stream is a terminal, or on platforms without device names.
+#[cfg(unix)]
+fn terminal_session() -> Option<String> {
+    use std::ffi::CStr;
+    // Any standard stream may be the terminal: stdout is a pipe inside `$(...)`.
+    let device = [0, 1, 2].into_iter().find_map(|fd| {
+        let mut buf = [0 as libc::c_char; 256];
+        // SAFETY: `buf` is valid for the length passed. On success the call writes
+        // a NUL-terminated name into it.
+        let status = unsafe { libc::ttyname_r(fd, buf.as_mut_ptr(), buf.len()) };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: the call above succeeded, so `buf` holds a NUL-terminated string.
+        let name = unsafe { CStr::from_ptr(buf.as_ptr()) };
+        Some(name.to_string_lossy().into_owned())
+    })?;
+    session_from_device(&device)
+}
+
+#[cfg(not(unix))]
+fn terminal_session() -> Option<String> {
+    None
+}
+
+/// Turns a device path into a session name: `/dev/ttys003` becomes `dev_ttys003`.
+fn session_from_device(device: &str) -> Option<String> {
+    let name: String = device
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    validate_name(&name).ok().map(|_| name)
 }
 
 /// What the daemon needs to know about the terminal this command runs in.
@@ -153,5 +203,24 @@ fn fix_eof(file_content: &str, os: &str) {
             }
         }
         _ => panic!("Unsupported platform"),
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn device_paths_become_session_names() {
+        assert_eq!(
+            session_from_device("/dev/ttys003").as_deref(),
+            Some("_dev_ttys003")
+        );
+        assert_eq!(session_from_device(""), None);
+    }
+
+    #[test]
+    fn an_explicit_name_wins() {
+        assert_eq!(session_name(Some("work")), "work");
     }
 }

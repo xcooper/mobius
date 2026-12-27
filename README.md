@@ -64,6 +64,21 @@ You can also use it with other commands. For example, to ask the AI to explain a
 ls -l | mobius chat --prompt "Explain what these file permissions mean"
 ```
 
+#### Sessions
+
+Calls continue a conversation. Each reply can see the earlier prompts and answers of its session, which are saved in `mobius/sessions/` next to the config file.
+
+* The session is the one named by `--session <name>`, else the `MOBIUS_SESSION` environment variable, else the current terminal. Names may use letters, digits, `-` and `_`, up to 64 characters.
+* `--new-session` clears the session before the prompt.
+* The history is trimmed, oldest turns first, to fit the model's context window. The window is taken from a table of known models, or from `context_window` in the `[llm]` section of the config. Unknown models assume 8192 tokens.
+* On Windows there are no terminal names, so calls share the `default` session unless `MOBIUS_SESSION` or `--session` is set.
+
+```bash
+mobius chat --session deploy --prompt "Which port does the staging server use?"
+mobius chat --session deploy --prompt "And the production one?"
+mobius chat --session deploy --new-session --prompt "Start over"
+```
+
 ## Daemon
 
 `mobius chat` (and so auto-completion) is answered by a background daemon, which calls the AI provider. The first command that needs the daemon starts it, and it runs until you stop it. After an upgrade, the next command replaces the old daemon.

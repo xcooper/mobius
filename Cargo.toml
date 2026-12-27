@@ -19,6 +19,9 @@ tonic-prost = "0.14.11"
 prost = "0.14.6"
 rand = "0.10.5"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 

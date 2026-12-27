@@ -37,6 +37,10 @@ message ChatRequest {
   // Replaces the default system prompt.
   optional string system_prompt = 2;
   ClientContext context = 3;
+  // The conversation to continue. Unset means the default session.
+  optional string session = 4;
+  // Clears the session's history before this prompt.
+  bool reset_session = 5;
 }
 
 message ChatResponse {
