@@ -13,7 +13,6 @@ use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use log::warn;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// Upper bound on model round-trips when the model keeps calling tools.
 const MAX_TOOL_ROUNDS: usize = 8;
@@ -99,9 +98,7 @@ async fn run_with_tools(
         .preamble(system_prompt)
         .tool(tool_definition(check_cmd))
         .temperature(temperature);
-    request
-        .chat_history
-        .splice(0..0, history.into_iter().map(Arc::new));
+    request.chat_history.splice(0..0, history);
 
     for _ in 0..MAX_TOOL_ROUNDS {
         let response = model.call(request.clone()).await?;
@@ -110,14 +107,14 @@ async fn run_with_tools(
             return Ok(response.text());
         }
         if let Some(message) = response.message() {
-            request.chat_history.push(Arc::new(message));
+            request.chat_history.push(message);
         }
         for call in calls {
             let name = call.function.name.clone();
             let content = run_tool(check_cmd, &name, call.function.arguments).await;
             request
                 .chat_history
-                .push(Arc::new(Message::tool_result(call.id, name, content)));
+                .push(Message::tool_result(call.id, name, content));
         }
     }
     bail!("model kept calling tools past the round limit")

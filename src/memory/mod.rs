@@ -1,43 +1,41 @@
-//! Conversations that outlive a single call, kept with rig's memory: each one is
-//! a [`Conversation`] saved as an append-only log by [`rig_memory`].
-//!
-//! [`Memory`] is a rig store, so an agent can keep its conversation in it:
+//! Conversations that outlive a single call: one JSON file per conversation in
+//! the memory directory, served to an agent through rig's [`ConversationMemory`].
 //!
 //! ```no_run
 //! # async fn example() -> anyhow::Result<()> {
 //! use mobius::memory::{get_memory_dir, Memory};
 //! use rig::providers::openai::{self, OpenAI};
-//! use rig_agent::AgentBuilder;
+//! use rig::AgentBuilder;
 //!
 //! let memory = Memory::open(get_memory_dir()?)?;
 //! let agent = AgentBuilder::new(OpenAI::from_env()?.completion(openai::GPT_5_5))
 //!     .preamble("You are a helpful assistant.")
 //!     .memory(memory)
 //!     .build();
+//!
 //! // Name the conversation, or every run shares the agent's default one.
-//! agent.prompt("hi").conversation("work").await?;
+//! agent.prompt("My name is Ada.").conversation("work").await?;
+//! let reply = agent.prompt("What's my name?").conversation("work").await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! An agent loads and saves the whole conversation on its own. To send only the
-//! newest messages, or to run the calls on one conversation in order, use
-//! [`Memory::lock`] instead of giving the agent the store.
+//! The agent loads a conversation before its run and appends the turn after it.
+//! To send only the newest messages instead, [load](Memory::load) the
+//! conversation yourself and pass it with `.prompt(..).history(..)`, which
+//! sends history without saving it; `agent.chat(prompt, &mut history)` sends it
+//! and records the new turn in the vector you own.
 
 use crate::config::get_config_dir;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use rig::completion::Message;
-use rig::conversation::Conversation;
-use rig_memory::recent::{view, Recent};
-use rig_memory::{check_log_name, load, save, DirStore, Files, LogWriteError, Store};
-use std::collections::HashMap;
+use rig::id::ConversationId;
+use rig::memory::{ConversationMemory, MemoryError};
+use rig::wasm_compat::WasmBoxedFuture;
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
-
-pub use rig_memory::recent::{LastMessages, TokenBudget};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub fn get_memory_dir() -> Result<PathBuf> {
     Ok(get_config_dir()?.join("memory"))
@@ -45,143 +43,127 @@ pub fn get_memory_dir() -> Result<PathBuf> {
 
 /// Every conversation saved in one directory.
 pub struct Memory {
-    store: DirStore,
-    locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    dir: PathBuf,
+    /// [`append`](ConversationMemory::append) reads the conversation, adds the
+    /// new turn and rewrites the file: one at a time, so two turns arriving
+    /// together can not drop each other's messages.
+    writing: Mutex<()>,
 }
 
 impl Memory {
     /// Opens the directory, creating it if needed.
-    pub fn open(dir: PathBuf) -> Result<Self> {
+    pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
+        let dir = dir.into();
         fs::create_dir_all(&dir).with_context(|| format!("can not create {}", dir.display()))?;
-        // Closed to other users, which covers every file the store writes in it.
+        // Closed to other users, which covers every conversation written in it.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
         }
         Ok(Memory {
-            store: DirStore::open(dir)?,
-            locks: Mutex::new(HashMap::new()),
+            dir,
+            writing: Mutex::new(()),
         })
     }
 
-    /// Waits for the conversation `id` and loads it, empty if it is new. Calls
-    /// on one conversation run in order while the result is held.
-    pub async fn lock(&self, id: &str) -> Result<ConversationGuard<'_>> {
-        // The id becomes a file name.
-        check_log_name(id)?;
-        let lock = self
-            .locks
-            .lock()
-            .expect("conversation map is poisoned")
-            .entry(id.to_string())
-            .or_default()
-            .clone();
-        let guard = lock.lock_owned().await;
-        let conversation =
-            load(&self.store, id).with_context(|| format!("can not load conversation {id}"))?;
-        Ok(ConversationGuard {
-            store: &self.store,
-            id: id.to_string(),
-            conversation,
-            _guard: guard,
-        })
-    }
-}
-
-/// Passed through to the directory, so that rig can use [`Memory`] as a store.
-impl Files for Memory {
-    fn write_file(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.store.write_file(name, bytes)
-    }
-
-    fn append_file(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.store.append_file(name, bytes)
-    }
-
-    fn read_file(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.store.read_file(name)
-    }
-
-    fn remove_file(&self, name: &str) -> io::Result<()> {
-        self.store.remove_file(name)
-    }
-
-    fn files(&self) -> io::Result<Vec<String>> {
-        self.store.files()
-    }
-}
-
-impl Store for Memory {
-    fn logs(&self) -> io::Result<Vec<String>> {
-        self.store.logs()
-    }
-
-    fn read_log(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.store.read_log(name)
-    }
-
-    fn append_log(&self, name: &str, len: u64, bytes: &[u8]) -> Result<(), LogWriteError> {
-        self.store.append_log(name, len, bytes)
-    }
-
-    fn replace_log(&self, name: &str, len: u64, bytes: &[u8]) -> Result<(), LogWriteError> {
-        self.store.replace_log(name, len, bytes)
-    }
-
-    fn destroy(&self) -> io::Result<()> {
-        self.store.destroy()
-    }
-}
-
-/// One conversation, locked for as long as this is held.
-pub struct ConversationGuard<'a> {
-    store: &'a DirStore,
-    id: String,
-    conversation: Conversation,
-    _guard: OwnedMutexGuard<()>,
-}
-
-impl ConversationGuard<'_> {
-    /// The newest messages that `rule` keeps, oldest first. The saved
-    /// conversation stays whole.
-    pub fn recent(&self, rule: &dyn Recent) -> Vec<Message> {
-        view(self.conversation.messages(), rule)
-            .iter()
-            .map(|message| Message::clone(message))
-            .collect()
-    }
-
-    /// Adds the messages of a successful turn and saves them.
-    pub fn append(&mut self, messages: impl IntoIterator<Item = Message>) -> Result<()> {
-        self.conversation.extend(messages);
-        save(self.store, &self.id, &mut self.conversation)
-            .with_context(|| format!("can not save conversation {}", self.id))
-    }
-
-    /// Erases the conversation, on disk too.
-    pub fn clear(&mut self) -> Result<()> {
-        match self.store.read_log(&self.id) {
-            Ok(log) => self
-                .store
-                .replace_log(&self.id, log.len() as u64, &[])
-                .map_err(io::Error::from)?,
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+    /// Where the conversation `id` is kept. Ids come from the caller, so one
+    /// that could name another file is refused.
+    fn path(&self, id: &ConversationId) -> Result<PathBuf> {
+        let name = id.as_str();
+        if name.is_empty() || name == "." || name == ".." {
+            bail!("conversation id {name:?} is reserved");
         }
-        self.conversation = Conversation::new();
-        Ok(())
+        if name.chars().any(|c| matches!(c, '/' | '\\' | '\0')) {
+            bail!("conversation id {name:?} can not be part of a file name");
+        }
+        Ok(self.dir.join(format!("{name}.json")))
     }
+
+    fn load_sync(&self, id: &ConversationId) -> Result<Vec<Message>> {
+        read(&self.path(id)?)
+    }
+
+    fn append_sync(&self, id: &ConversationId, messages: Vec<Message>) -> Result<()> {
+        let _writing = self.writing.lock().expect("the memory lock is poisoned");
+        let path = self.path(id)?;
+        let mut history = read(&path)?;
+        history.extend(messages);
+        write(&path, &history)
+    }
+
+    fn clear_sync(&self, id: &ConversationId) -> Result<()> {
+        let _writing = self.writing.lock().expect("the memory lock is poisoned");
+        let path = self.path(id)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e).with_context(|| format!("can not erase {}", path.display())),
+        }
+    }
+}
+
+/// Loads the conversation, and saves each turn the agent finished.
+impl ConversationMemory for Memory {
+    fn load<'a>(
+        &'a self,
+        conversation_id: &'a ConversationId,
+    ) -> WasmBoxedFuture<'a, Result<Vec<Message>, MemoryError>> {
+        Box::pin(async move {
+            self.load_sync(conversation_id)
+                .map_err(MemoryError::backend)
+        })
+    }
+
+    fn append<'a>(
+        &'a self,
+        conversation_id: &'a ConversationId,
+        messages: Vec<Message>,
+    ) -> WasmBoxedFuture<'a, Result<(), MemoryError>> {
+        Box::pin(async move {
+            self.append_sync(conversation_id, messages)
+                .map_err(MemoryError::backend)
+        })
+    }
+
+    fn clear<'a>(
+        &'a self,
+        conversation_id: &'a ConversationId,
+    ) -> WasmBoxedFuture<'a, Result<(), MemoryError>> {
+        Box::pin(async move {
+            self.clear_sync(conversation_id)
+                .map_err(MemoryError::backend)
+        })
+    }
+}
+
+/// The messages saved at `path`, empty when the conversation is new.
+fn read(path: &Path) -> Result<Vec<Message>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not a conversation", path.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).with_context(|| format!("can not read {}", path.display())),
+    }
+}
+
+/// Replaces `path` in one step, so a crash can not leave half a conversation.
+fn write(path: &Path, messages: &[Message]) -> Result<()> {
+    let bytes = serde_json::to_vec(messages).context("can not encode the conversation")?;
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    fs::write(&temp, bytes).with_context(|| format!("can not write {}", temp.display()))?;
+    fs::rename(&temp, path).with_context(|| format!("can not write {}", path.display()))
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+    use std::sync::Arc;
 
-    const ALL: LastMessages = LastMessages(usize::MAX);
-
-    fn turn(user: &str, assistant: &str) -> [Message; 2] {
-        [Message::user(user), Message::assistant(assistant)]
+    fn turn(user: &str, assistant: &str) -> Vec<Message> {
+        vec![Message::user(user), Message::assistant(assistant)]
     }
 
     fn temp_dir() -> PathBuf {
@@ -192,29 +174,16 @@ mod test {
     async fn turns_survive_reopening() {
         let dir = temp_dir();
         let memory = Memory::open(dir.clone()).unwrap();
-        let mut work = memory.lock("work").await.unwrap();
-        work.append(turn("one", "1")).unwrap();
-        work.append(turn("two", "2")).unwrap();
-        drop(work);
+        let work: ConversationId = "work".into();
+        memory.append(&work, turn("one", "1")).await.unwrap();
+        memory.append(&work, turn("two", "2")).await.unwrap();
 
         let reopened = Memory::open(dir.clone()).unwrap();
-        let history = reopened.lock("work").await.unwrap().recent(&ALL);
-        assert_eq!(history, [turn("one", "1"), turn("two", "2")].concat());
-        assert!(reopened.lock("home").await.unwrap().recent(&ALL).is_empty());
-        fs::remove_dir_all(dir).ok();
-    }
-
-    #[tokio::test]
-    async fn recent_trims_the_view_and_not_the_log() {
-        let dir = temp_dir();
-        let memory = Memory::open(dir.clone()).unwrap();
-        let mut work = memory.lock("work").await.unwrap();
-        work.append(turn("one", "1")).unwrap();
-        work.append(turn("two", "2")).unwrap();
-
-        assert_eq!(work.recent(&LastMessages(2)), turn("two", "2"));
-        assert!(work.recent(&TokenBudget::new(0)).is_empty());
-        assert_eq!(work.recent(&ALL).len(), 4);
+        assert_eq!(
+            reopened.load(&work).await.unwrap(),
+            [turn("one", "1"), turn("two", "2")].concat()
+        );
+        assert!(reopened.load(&"home".into()).await.unwrap().is_empty());
         fs::remove_dir_all(dir).ok();
     }
 
@@ -222,17 +191,75 @@ mod test {
     async fn clear_erases_the_turns() {
         let dir = temp_dir();
         let memory = Memory::open(dir.clone()).unwrap();
-        let mut work = memory.lock("work").await.unwrap();
-        work.clear().unwrap();
-        work.append(turn("secret", "reply")).unwrap();
-        work.clear().unwrap();
-        assert!(work.recent(&ALL).is_empty());
-        assert!(work.store.read_log("work").unwrap().is_empty());
+        let work: ConversationId = "work".into();
+        memory.clear(&work).await.unwrap();
+        memory.append(&work, turn("secret", "reply")).await.unwrap();
+        memory.clear(&work).await.unwrap();
+        assert!(memory.load(&work).await.unwrap().is_empty());
 
-        work.append(turn("again", "ok")).unwrap();
-        drop(work);
-        let history = memory.lock("work").await.unwrap().recent(&ALL);
-        assert_eq!(history, turn("again", "ok"));
+        memory.append(&work, turn("again", "ok")).await.unwrap();
+        let reopened = Memory::open(dir.clone()).unwrap();
+        assert_eq!(reopened.load(&work).await.unwrap(), turn("again", "ok"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn turns_that_arrive_together_all_land() {
+        let dir = temp_dir();
+        let memory = Arc::new(Memory::open(dir.clone()).unwrap());
+        let work: ConversationId = "work".into();
+
+        let appends: Vec<_> = (0..8)
+            .map(|i| {
+                let memory = Arc::clone(&memory);
+                let work = work.clone();
+                tokio::spawn(async move {
+                    memory
+                        .append(&work, turn(&format!("user {i}"), "ok"))
+                        .await
+                        .unwrap();
+                })
+            })
+            .collect();
+        for append in appends {
+            append.await.unwrap();
+        }
+
+        assert_eq!(memory.load(&work).await.unwrap().len(), 16);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_agent_saves_its_turns() {
+        use rig::completion::AssistantContent;
+        use rig::test_utils::{MockCompletionModel, MockTurn};
+
+        let dir = temp_dir();
+        let memory = Arc::new(Memory::open(dir.clone()).unwrap());
+        let agent =
+            rig::AgentBuilder::new(MockCompletionModel::from_turns([MockTurn::text("Hi Ada!")]))
+                .memory(Arc::clone(&memory))
+                .build();
+        let work: ConversationId = "work".into();
+
+        agent
+            .prompt("My name is Ada.")
+            .conversation(work.clone())
+            .await
+            .unwrap();
+
+        // The saved answer keeps the turn it came from, so only its text is
+        // compared here.
+        let saved = memory.load(&work).await.unwrap();
+        assert_eq!(saved.len(), 2, "{saved:?}");
+        assert_eq!(saved[0], Message::user("My name is Ada."));
+        let answered = match &saved[1] {
+            Message::Assistant(message) => message.content.iter().any(
+                |block| matches!(block, AssistantContent::Text(text) if text.text == "Hi Ada!"),
+            ),
+            _ => false,
+        };
+        assert!(answered, "{saved:?}");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -240,8 +267,8 @@ mod test {
     async fn ids_can_not_leave_the_directory() {
         let dir = temp_dir();
         let memory = Memory::open(dir.clone()).unwrap();
-        for id in ["", "..", "../escape", "a/b"] {
-            assert!(memory.lock(id).await.is_err(), "{id:?}");
+        for id in ["", ".", "..", "../escape", "a/b", "a\\b"] {
+            assert!(memory.load(&id.into()).await.is_err(), "{id:?}");
         }
         fs::remove_dir_all(dir).ok();
     }
