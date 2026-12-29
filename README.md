@@ -66,18 +66,7 @@ ls -l | mobius chat --prompt "Explain what these file permissions mean"
 
 #### Sessions
 
-Calls continue a conversation. Each reply can see the earlier prompts and answers of its session, which are saved in `mobius/sessions/` next to the config file.
-
-* The session is the one named by `--session <name>`, else the `MOBIUS_SESSION` environment variable, else the current terminal. Names may use letters, digits, `-` and `_`, up to 64 characters.
-* `--new-session` clears the session before the prompt.
-* The history is trimmed, oldest turns first, to fit the model's context window. The window is taken from a table of known models, or from `context_window` in the `[llm]` section of the config. Unknown models assume 8192 tokens.
-* On Windows there are no terminal names, so calls share the `default` session unless `MOBIUS_SESSION` or `--session` is set.
-
-```bash
-mobius chat --session deploy --prompt "Which port does the staging server use?"
-mobius chat --session deploy --prompt "And the production one?"
-mobius chat --session deploy --new-session --prompt "Start over"
-```
+Each call is answered on its own for now: earlier prompts are not sent to the AI. `--session` and `--new-session` are accepted but have no effect until conversation memory is wired into the agent.
 
 ## Daemon
 

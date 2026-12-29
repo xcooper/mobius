@@ -9,7 +9,6 @@ use rig::DynModel;
 
 use crate::config::Config;
 use crate::llm::tools::CheckCmdExist;
-use crate::session::Turn;
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use log::warn;
@@ -57,8 +56,8 @@ pub struct ToolEnv {
 
 #[async_trait]
 pub trait LLM: Send + Sync {
-    /// `history` is the session's earlier turns, oldest first.
-    async fn chat(&self, system_prompt: &str, history: &[Turn], prompt: &str) -> Result<String>;
+    /// `history` is the conversation's earlier messages, oldest first.
+    async fn chat(&self, system_prompt: &str, history: &[Message], prompt: &str) -> Result<String>;
 }
 
 struct GenericLLM {
@@ -69,24 +68,15 @@ struct GenericLLM {
 
 #[async_trait]
 impl LLM for GenericLLM {
-    async fn chat(&self, system_prompt: &str, history: &[Turn], prompt: &str) -> Result<String> {
+    async fn chat(&self, system_prompt: &str, history: &[Message], prompt: &str) -> Result<String> {
         if prompt.is_empty() {
             return Err(anyhow!("the prompt is empty"));
         }
-        let history: Vec<Message> = history
-            .iter()
-            .flat_map(|turn| {
-                [
-                    Message::user(&turn.user),
-                    Message::assistant(&turn.assistant),
-                ]
-            })
-            .collect();
         run_with_tools(
             &self.model,
             self.temperature,
             system_prompt,
-            history,
+            history.to_vec(),
             prompt,
             &CheckCmdExist::new(self.tool_env.clone()),
         )

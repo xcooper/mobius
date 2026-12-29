@@ -3,7 +3,7 @@ use crate::config::{use_test_config, Config};
 use crate::llm::{ToolEnv, LLM};
 use crate::proto::mobius_client::MobiusClient;
 use crate::proto::{ChatRequest, ClientContext, PingRequest, ShutdownRequest};
-use crate::session::{SessionStore, Turn};
+use rig::completion::Message;
 use std::path::PathBuf;
 use tokio::task::JoinHandle;
 use tonic::transport::Channel;
@@ -11,21 +11,17 @@ use tonic::Code;
 
 const TOKEN: &str = "secret";
 
-/// Replies with what it was given, and with the user prompts of the history.
+/// Replies with what it was given.
 struct EchoLlm(ToolEnv);
 
 #[tonic::async_trait]
 impl LLM for EchoLlm {
-    async fn chat(&self, system_prompt: &str, history: &[Turn], prompt: &str) -> Result<String> {
+    async fn chat(&self, system_prompt: &str, _: &[Message], prompt: &str) -> Result<String> {
         if prompt == "fail" {
             anyhow::bail!("provider said no {}", "é".repeat(50_000));
         }
         let path = self.0.path.clone().unwrap_or_default();
-        let earlier: Vec<&str> = history.iter().map(|turn| turn.user.as_str()).collect();
-        Ok(format!(
-            "{system_prompt}|{prompt}|{path}|{}",
-            earlier.join(",")
-        ))
+        Ok(format!("{system_prompt}|{prompt}|{path}"))
     }
 }
 
@@ -44,32 +40,18 @@ fn valid_config() -> PathBuf {
 }
 
 async fn start(factory: service::LlmFactory) -> (MobiusClient<Channel>, JoinHandle<Result<()>>) {
-    start_in(temp_sessions(), factory).await
-}
-
-fn temp_sessions() -> PathBuf {
-    std::env::temp_dir().join(format!("mobius-sessions-{}", rand::random::<u64>()))
-}
-
-/// Starts a daemon whose sessions are kept in `sessions`.
-async fn start_in(
-    sessions: PathBuf,
-    factory: service::LlmFactory,
-) -> (MobiusClient<Channel>, JoinHandle<Result<()>>) {
-    start_with(valid_config(), sessions, factory).await
+    start_with(valid_config(), factory).await
 }
 
 /// Starts a daemon that reads `config` instead of the user's own config file.
 async fn start_with(
     config: PathBuf,
-    sessions: PathBuf,
     factory: service::LlmFactory,
 ) -> (MobiusClient<Channel>, JoinHandle<Result<()>>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (shutdown, receiver) = watch::channel(false);
-    let sessions = SessionStore::open(sessions).unwrap();
-    let service = MobiusService::new(factory, shutdown, sessions);
+    let service = MobiusService::new(factory, shutdown);
     // The test runtime has one thread, so the server task sees this too.
     use_test_config(config);
     let server = tokio::spawn(serve(listener, service, TOKEN.to_string(), receiver));
@@ -97,114 +79,11 @@ fn chat_request(prompt: &str, system_prompt: Option<&str>) -> Request<ChatReques
     })
 }
 
-fn session_request(prompt: &str, session: &str, reset_session: bool) -> Request<ChatRequest> {
-    let mut request = chat_request(prompt, Some("sys"));
-    request.get_mut().session = Some(session.to_string());
-    request.get_mut().reset_session = reset_session;
-    request
-}
-
 #[tokio::test]
 async fn chat_round_trip() {
     let (mut client, _server) = start(Box::new(echo_llm)).await;
     let reply = client.chat(chat_request("hi", Some("sys"))).await.unwrap();
-    assert_eq!(reply.into_inner().text, "sys|hi|/caller/bin|");
-}
-
-#[tokio::test]
-async fn follow_up_calls_see_the_earlier_turns() {
-    let (mut client, _server) = start(Box::new(echo_llm)).await;
-    client
-        .chat(session_request("one", "work", false))
-        .await
-        .unwrap();
-    client
-        .chat(session_request("two", "work", false))
-        .await
-        .unwrap();
-    let reply = client
-        .chat(session_request("three", "work", false))
-        .await
-        .unwrap();
-    assert_eq!(reply.into_inner().text, "sys|three|/caller/bin|one,two");
-}
-
-#[tokio::test]
-async fn sessions_are_separate() {
-    let (mut client, _server) = start(Box::new(echo_llm)).await;
-    client
-        .chat(session_request("one", "work", false))
-        .await
-        .unwrap();
-    let reply = client
-        .chat(session_request("two", "home", false))
-        .await
-        .unwrap();
-    assert_eq!(reply.into_inner().text, "sys|two|/caller/bin|");
-}
-
-#[tokio::test]
-async fn reset_starts_the_session_over() {
-    let (mut client, _server) = start(Box::new(echo_llm)).await;
-    client
-        .chat(session_request("one", "work", false))
-        .await
-        .unwrap();
-    let reply = client
-        .chat(session_request("two", "work", true))
-        .await
-        .unwrap();
-    assert_eq!(reply.into_inner().text, "sys|two|/caller/bin|");
-}
-
-#[tokio::test]
-async fn a_failed_call_leaves_no_turn() {
-    let (mut client, _server) = start(Box::new(echo_llm)).await;
-    client
-        .chat(session_request("one", "work", false))
-        .await
-        .unwrap();
-    client
-        .chat(session_request("fail", "work", false))
-        .await
-        .unwrap_err();
-    let reply = client
-        .chat(session_request("two", "work", false))
-        .await
-        .unwrap();
-    assert_eq!(reply.into_inner().text, "sys|two|/caller/bin|one");
-}
-
-#[tokio::test]
-async fn sessions_survive_a_restart() {
-    let sessions = temp_sessions();
-    let (mut client, server) = start_in(sessions.clone(), Box::new(echo_llm)).await;
-    client
-        .chat(session_request("one", "work", false))
-        .await
-        .unwrap();
-    client
-        .shutdown(with_token(ShutdownRequest {}))
-        .await
-        .unwrap();
-    server.await.unwrap().unwrap();
-
-    let (mut client, _server) = start_in(sessions, Box::new(echo_llm)).await;
-    let reply = client
-        .chat(session_request("two", "work", false))
-        .await
-        .unwrap();
-    assert_eq!(reply.into_inner().text, "sys|two|/caller/bin|one");
-}
-
-#[tokio::test]
-async fn rejects_session_names_that_are_not_file_names() {
-    let (mut client, _server) = start(Box::new(echo_llm)).await;
-    let status = client
-        .chat(session_request("hi", "../escape", false))
-        .await
-        .unwrap_err();
-    assert_eq!(status.code(), Code::InvalidArgument);
+    assert_eq!(reply.into_inner().text, "sys|hi|/caller/bin");
 }
 
 #[tokio::test]
@@ -243,7 +122,7 @@ async fn rejects_calls_without_the_token() {
 #[tokio::test]
 async fn reports_config_problems() {
     let missing = PathBuf::from("/does/not/exist.toml");
-    let (mut client, _server) = start_with(missing, temp_sessions(), Box::new(echo_llm)).await;
+    let (mut client, _server) = start_with(missing, Box::new(echo_llm)).await;
     let status = client.chat(chat_request("hi", None)).await.unwrap_err();
     assert_eq!(status.code(), Code::FailedPrecondition);
     assert!(status.message().contains("can not load config"));

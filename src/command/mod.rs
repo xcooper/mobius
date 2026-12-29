@@ -2,11 +2,13 @@ use crate::args_parser::{Commands, DaemonAction, ParsedArgs};
 use crate::config::{default_config, save_config};
 use crate::model::{HotKey, Shell};
 use crate::proto::{ChatRequest, ClientContext};
-use crate::session::{validate_name, DEFAULT_SESSION};
 use crate::utils::local_env::{get_cwd, get_shell};
 use crate::{client, echo, server, CommandExecutionError};
 use std::env;
 use std::io::{stdin, Read};
+
+/// The session used when the caller names none.
+const DEFAULT_SESSION: &str = "default";
 
 pub async fn do_init(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
     let cmd = &args.command;
@@ -85,7 +87,7 @@ pub async fn do_daemon(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
 }
 
 /// The session a chat continues: the one named, else `MOBIUS_SESSION`, else the
-/// current terminal's. The daemon rejects a name that is not valid.
+/// current terminal's.
 fn session_name(named: Option<&str>) -> String {
     named
         .map(str::to_string)
@@ -126,7 +128,7 @@ fn session_from_device(device: &str) -> Option<String> {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    validate_name(&name).ok().map(|_| name)
+    Some(name).filter(|name| !name.is_empty() && name.len() <= 64)
 }
 
 /// What the daemon needs to know about the terminal this command runs in.

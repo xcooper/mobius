@@ -8,7 +8,6 @@ use crate::daemon::{DaemonDir, DaemonState, VERSION};
 use crate::llm::get_llm;
 use crate::proto::mobius_server::MobiusServer;
 use crate::proto::{MAX_MESSAGE_SIZE, TOKEN_HEADER};
-use crate::session::{get_sessions_dir, SessionStore};
 use anyhow::Result;
 use log::{info, warn};
 use service::MobiusService;
@@ -41,9 +40,7 @@ pub async fn run() -> Result<()> {
     let token = new_token();
     let (shutdown, _) = watch::channel(false);
     stop_on_signals(shutdown.clone())?;
-    let sessions_dir = get_sessions_dir()?;
-    let sessions = SessionStore::open(sessions_dir)?;
-    let service = MobiusService::new(Box::new(get_llm), shutdown.clone(), sessions);
+    let service = MobiusService::new(Box::new(get_llm), shutdown.clone());
 
     dir.write_state(&DaemonState {
         pid: std::process::id(),

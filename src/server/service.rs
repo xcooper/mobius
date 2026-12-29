@@ -1,13 +1,12 @@
 use crate::config::{load_config, Config};
 use crate::daemon::VERSION;
-use crate::llm::{context_window, ToolEnv, LLM};
+use crate::llm::{ToolEnv, LLM};
 use crate::model::OS;
 use crate::proto::mobius_server::Mobius;
 use crate::proto::{
     ChatRequest, ChatResponse, ClientContext, PingRequest, PingResponse, ShutdownRequest,
     ShutdownResponse,
 };
-use crate::session::{validate_name, SessionStore, Turn, DEFAULT_SESSION};
 use crate::utils::local_env::get_os;
 use std::path::PathBuf;
 use tokio::sync::watch;
@@ -19,19 +18,13 @@ pub type LlmFactory = Box<dyn Fn(Config, ToolEnv) -> anyhow::Result<Box<dyn LLM>
 pub struct MobiusService {
     llm_factory: LlmFactory,
     shutdown: watch::Sender<bool>,
-    sessions: SessionStore,
 }
 
 impl MobiusService {
-    pub fn new(
-        llm_factory: LlmFactory,
-        shutdown: watch::Sender<bool>,
-        sessions: SessionStore,
-    ) -> Self {
+    pub fn new(llm_factory: LlmFactory, shutdown: watch::Sender<bool>) -> Self {
         MobiusService {
             llm_factory,
             shutdown,
-            sessions,
         }
     }
 }
@@ -54,53 +47,24 @@ impl Mobius for MobiusService {
     }
 
     async fn chat(&self, request: Request<ChatRequest>) -> Result<Response<ChatResponse>, Status> {
+        // The session fields are not used until memory is wired into the agent.
         let ChatRequest {
             prompt,
             system_prompt,
             context,
-            session,
-            reset_session,
+            ..
         } = request.into_inner();
         let context = context.unwrap_or_default();
-        let session_name = session.unwrap_or_else(|| DEFAULT_SESSION.to_string());
-        validate_name(&session_name).map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
         // Read every time, so `mobius init` applies without a restart.
         let config = load_config().await.map_err(|e| {
             Status::failed_precondition(error_text(format!("can not load config: {}", e)))
         })?;
-        let window = context_window(
-            &config.llm.provider,
-            &config.llm.model,
-            config.llm.context_window,
-        );
         let system_prompt = system_prompt.unwrap_or_else(|| default_sys_prompt(&context));
         let llm = (self.llm_factory)(config, tool_env(context))
             .map_err(|e| Status::failed_precondition(error_text(format!("{:#}", e))))?;
-
-        // Held until the turn is recorded, so that calls to one session run in order.
-        let mut session = self
-            .sessions
-            .lock(&session_name)
-            .await
-            .map_err(|e| Status::internal(error_text(format!("{:#}", e))))?;
-        if reset_session {
-            session
-                .clear()
-                .map_err(|e| Status::internal(error_text(format!("{:#}", e))))?;
-        }
-        let history = session.history(window);
         let text = llm
-            .chat(&system_prompt, &history, &prompt)
+            .chat(&system_prompt, &[], &prompt)
             .await
-            .map_err(|e| Status::internal(error_text(format!("{:#}", e))))?;
-        session
-            .record(
-                Turn {
-                    user: prompt,
-                    assistant: text.clone(),
-                },
-                window,
-            )
             .map_err(|e| Status::internal(error_text(format!("{:#}", e))))?;
         Ok(Response::new(ChatResponse { text }))
     }

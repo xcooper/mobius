@@ -1,15 +1,16 @@
 use std::{error::Error, fmt::Display};
 
+pub mod agent;
 pub mod args_parser;
 pub mod client;
 pub mod command;
 pub mod config;
 pub mod daemon;
 pub mod llm;
+pub mod memory;
 pub mod model;
 pub mod proto;
 pub mod server;
-pub mod session;
 pub mod utils;
 
 macro_rules! echo {
