@@ -5,7 +5,6 @@ mod service;
 mod test;
 
 use crate::daemon::{DaemonDir, DaemonState, VERSION};
-use crate::llm::get_llm;
 use crate::proto::mobius_server::MobiusServer;
 use crate::proto::{MAX_MESSAGE_SIZE, TOKEN_HEADER};
 use anyhow::Result;
@@ -40,7 +39,7 @@ pub async fn run() -> Result<()> {
     let token = new_token();
     let (shutdown, _) = watch::channel(false);
     stop_on_signals(shutdown.clone())?;
-    let service = MobiusService::new(Box::new(get_llm), shutdown.clone());
+    let service = MobiusService::new(shutdown.clone());
 
     dir.write_state(&DaemonState {
         pid: std::process::id(),

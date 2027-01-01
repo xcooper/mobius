@@ -1,30 +1,19 @@
-use crate::agent::prompt;
-use crate::config::{load_config, Config};
+use crate::agent::root::chat_agent;
 use crate::daemon::VERSION;
-use crate::llm::{ToolEnv, LLM};
 use crate::proto::mobius_server::Mobius;
 use crate::proto::{
-    ChatRequest, ChatResponse, ClientContext, PingRequest, PingResponse, ShutdownRequest,
-    ShutdownResponse,
+    ChatRequest, ChatResponse, PingRequest, PingResponse, ShutdownRequest, ShutdownResponse,
 };
-use std::path::PathBuf;
 use tokio::sync::watch;
 use tonic::{Request, Response, Status};
 
-/// Builds the LLM for one request. A parameter so that tests need no provider.
-pub type LlmFactory = Box<dyn Fn(Config, ToolEnv) -> anyhow::Result<Box<dyn LLM>> + Send + Sync>;
-
 pub struct MobiusService {
-    llm_factory: LlmFactory,
     shutdown: watch::Sender<bool>,
 }
 
 impl MobiusService {
-    pub fn new(llm_factory: LlmFactory, shutdown: watch::Sender<bool>) -> Self {
-        MobiusService {
-            llm_factory,
-            shutdown,
-        }
+    pub fn new(shutdown: watch::Sender<bool>) -> Self {
+        MobiusService { shutdown }
     }
 }
 
@@ -51,26 +40,17 @@ impl Mobius for MobiusService {
             prompt, context, ..
         } = request.into_inner();
         let context = context.unwrap_or_default();
-        // Read every time, so `mobius init` applies without a restart.
-        let config = load_config().await.map_err(|e| {
-            Status::failed_precondition(error_text(format!("can not load config: {}", e)))
-        })?;
-        // Written here from the caller's context, never sent by the caller.
-        let system_prompt = prompt::system_prompt(&context);
-        let llm = (self.llm_factory)(config, tool_env(context))
+        // Built per request, so `mobius init` applies without a restart.
+        let agent = chat_agent(&context)
+            .await
             .map_err(|e| Status::failed_precondition(error_text(format!("{:#}", e))))?;
-        let text = llm
-            .chat(&system_prompt, &[], &prompt)
+        let response = agent
+            .prompt(prompt)
             .await
             .map_err(|e| Status::internal(error_text(format!("{:#}", e))))?;
-        Ok(Response::new(ChatResponse { text }))
-    }
-}
-
-fn tool_env(context: ClientContext) -> ToolEnv {
-    ToolEnv {
-        path: Some(context.path).filter(|p| !p.is_empty()),
-        cwd: Some(PathBuf::from(context.cwd)),
+        Ok(Response::new(ChatResponse {
+            text: response.output(),
+        }))
     }
 }
 
@@ -87,4 +67,18 @@ fn error_text(mut message: String) -> String {
         message.push_str("...");
     }
     message
+}
+
+#[cfg(test)]
+mod test {
+    use super::error_text;
+
+    #[test]
+    fn long_messages_are_cut_on_a_character_boundary() {
+        // Two bytes a character: the cut at 4000 bytes must not split one.
+        let text = error_text("é".repeat(3000));
+        assert!(text.ends_with("..."));
+        assert!(text.len() <= 4003);
+        assert_eq!(error_text("short".to_string()), "short");
+    }
 }

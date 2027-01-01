@@ -1,2 +1,5 @@
+pub mod chat;
 pub mod prompt;
-mod root;
+pub mod root;
+pub mod tools;
+pub mod window;

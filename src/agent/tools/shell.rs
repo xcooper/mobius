@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use tokio::process::Command;
 
-use crate::llm::ToolEnv;
+use super::ToolEnv;
 use crate::model::Shell;
 use crate::CommandExecutionError;
 
