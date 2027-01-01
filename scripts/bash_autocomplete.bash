@@ -12,7 +12,7 @@ _mobius_completer() {
     local after_ai="${line_before_cursor#*ai:}"
 
     # Run the mobius command with the text after "ai:"
-    local ai_resp=$(mobius chat --complete --shell bash --prompt "$after_ai")
+    local ai_resp=$(mobius complete --shell bash --prompt "$after_ai")
     unwrapped_ai_resp=$(echo ${ai_resp} | sed -E '/^`+[a-z]*$/d; /^`+$/d')
 
     # Reconstruct the command line

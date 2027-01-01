@@ -1,7 +1,7 @@
 use clap::Parser;
 use log::error;
 use mobius::args_parser::{Commands, ParsedArgs};
-use mobius::command::{do_autocomplete, do_chat, do_daemon, do_init};
+use mobius::command::{do_autocomplete, do_chat, do_complete, do_daemon, do_init};
 use std::env;
 use std::process::ExitCode;
 
@@ -16,6 +16,7 @@ async fn main() -> ExitCode {
     let result = match args.command {
         Commands::Init { .. } => do_init(&args).await,
         Commands::Chat { .. } => do_chat(&args).await,
+        Commands::Complete { .. } => do_complete(&args).await,
         Commands::AutoComplete { .. } => do_autocomplete(&args).await,
         Commands::Daemon { .. } => do_daemon(&args).await,
     };

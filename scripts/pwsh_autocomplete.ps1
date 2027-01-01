@@ -21,7 +21,7 @@ function global:TriggerMobius {
         $afterAi = $lineCursor.Substring($lineCursor.LastIndexOf("ai:") + 3)
 
         # The daemon writes the prompt from the shell and system this runs in
-        $aiResponse = & mobius chat --complete --shell power-shell --prompt "$afterAi"
+        $aiResponse = & mobius complete --shell power-shell --prompt "$afterAi"
         $trimmedAiResponse = $aiResponse -replace "(?s)^```[a-zA-Z0-9]*\\n?", ''
         $trimmedAiResponse = $trimmedAiResponse -replace "```$", ''
 

@@ -18,7 +18,7 @@ mobius init --provider gemini --api-key AIza... --model gemini-2.0-flash
 
 Enable AI-powered auto-completion triggered by the `CTRL+/` key with the prefix `ai:`. The AI-generated commands will consider your operating system.
 
-The completion script sends the prompt with `mobius chat --complete --shell <shell>`, and the daemon writes the system prompt from the shell and system the command runs in.
+The completion script calls `mobius complete --shell <shell>`, and the daemon writes the system prompt from the shell and system the command runs in.
 
 [![asciicast](https://asciinema.org/a/MXys48AzqtkBTAfgd2jIK7eEj.svg)](https://asciinema.org/a/MXys48AzqtkBTAfgd2jIK7eEj)
 
@@ -66,15 +66,22 @@ You can also use it with other commands. For example, to ask the AI to explain a
 ls -l | mobius chat --prompt "Explain what these file permissions mean"
 ```
 
-The system prompt is written by the daemon for the shell and system the command runs in; a caller describes itself and sends no prompt of its own. `--complete` asks for the shell command a prompt describes instead of a reply.
+The system prompt is written by the daemon for the shell and system the command runs in; a caller describes itself and sends no prompt of its own.
 
 #### Sessions
 
 Each call is answered on its own for now: earlier prompts are not sent to the AI. `--session` and `--new-session` are accepted but have no effect until conversation memory is wired into the agent.
 
+### Complete
+
+`mobius complete` answers with the shell command a prompt describes, which is what the `ai:` completion calls. It continues no conversation:
+```bash
+mobius complete --shell bash --prompt "list the files here, newest first"
+```
+
 ## Daemon
 
-`mobius chat` (and so auto-completion) is answered by a background daemon, which calls the AI provider. The first command that needs the daemon starts it, and it runs until you stop it. After an upgrade, the next command replaces the old daemon.
+`mobius chat` and `mobius complete` (and so auto-completion) are answered by a background daemon, which calls the AI provider. The first command that needs the daemon starts it, and it runs until you stop it. After an upgrade, the next command replaces the old daemon.
 
 ```bash
 mobius daemon status  # show whether it is running

@@ -38,32 +38,55 @@ pub async fn do_init(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
 pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
     if let Commands::Chat {
         prompt,
-        complete,
         shell,
         session,
         new_session,
     } = &args.command
     {
-        let mut user_prompt = String::from(prompt);
-        if prompt == "-" {
-            let mut stdin = stdin().lock();
-            stdin
-                .read_to_string(&mut user_prompt)
-                .map_err(|_| CommandExecutionError::new("can not read stdin"))?;
-        }
         let request = ChatRequest {
-            prompt: user_prompt,
-            context: Some(caller_context(*complete, shell.as_ref())),
+            prompt: read_prompt(prompt)?,
+            context: Some(caller_context(Purpose::Chat, shell.as_ref())),
             session: Some(session_name(session.as_deref())),
             reset_session: *new_session,
         };
-        let reply = client::chat(request)
-            .await
-            .map_err(|e| CommandExecutionError::new(format!("{:#}", e)))?;
-        echo!(reply);
-        return Ok(());
+        return send(request).await;
     }
     Err(CommandExecutionError::new("invalid command"))
+}
+
+/// The command line a prompt describes, for the `ai:` completion. It is not a
+/// conversation: nothing of it is kept.
+pub async fn do_complete(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
+    if let Commands::Complete { prompt, shell } = &args.command {
+        let request = ChatRequest {
+            prompt: read_prompt(prompt)?,
+            context: Some(caller_context(Purpose::Complete, shell.as_ref())),
+            session: None,
+            reset_session: false,
+        };
+        return send(request).await;
+    }
+    Err(CommandExecutionError::new("invalid command"))
+}
+
+async fn send(request: ChatRequest) -> Result<(), CommandExecutionError> {
+    client::chat(request)
+        .await
+        .map(|reply| echo!(reply))
+        .map_err(|e| CommandExecutionError::new(format!("{:#}", e)))
+}
+
+/// The prompt the caller wrote, or its stdin when the prompt is `-`.
+fn read_prompt(prompt: &str) -> Result<String, CommandExecutionError> {
+    if prompt != "-" {
+        return Ok(prompt.to_string());
+    }
+    let mut user_prompt = String::new();
+    stdin()
+        .lock()
+        .read_to_string(&mut user_prompt)
+        .map_err(|_| CommandExecutionError::new("can not read stdin"))?;
+    Ok(user_prompt)
 }
 
 pub async fn do_daemon(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
@@ -131,10 +154,11 @@ fn session_from_device(device: &str) -> Option<String> {
     Some(name).filter(|name| !name.is_empty() && name.len() <= 64)
 }
 
-/// What the daemon needs to know about the terminal this command runs in.
-/// A completion is answered for the shell it is typed into; the daemon reads
-/// none of this itself, as it belongs to the caller and not to the daemon.
-fn caller_context(complete: bool, shell: Option<&Shell>) -> ClientContext {
+/// What the daemon needs to know about the terminal this command runs in,
+/// for an answer that is `purpose`. A completion is answered for the shell it
+/// is typed into; the daemon reads none of this itself, as it belongs to the
+/// caller and not to the daemon.
+fn caller_context(purpose: Purpose, shell: Option<&Shell>) -> ClientContext {
     let shell: &str = shell
         .cloned()
         .or_else(|| get_shell().ok())
@@ -146,11 +170,7 @@ fn caller_context(complete: bool, shell: Option<&Shell>) -> ClientContext {
             .unwrap_or_else(|_| "unknown".to_string()),
         shell: shell.to_string(),
         path: env::var("PATH").unwrap_or_default(),
-        purpose: if complete {
-            Purpose::Complete
-        } else {
-            Purpose::Chat
-        } as i32,
+        purpose: purpose as i32,
         os: get_os().map(OS::into).unwrap_or("unknown").to_string(),
         os_release: get_os_release().unwrap_or_default(),
         root: is_root(),
@@ -238,5 +258,21 @@ mod test {
     #[test]
     fn an_explicit_name_wins() {
         assert_eq!(session_name(Some("work")), "work");
+    }
+
+    #[test]
+    fn a_completion_context_names_its_purpose_and_shell() {
+        let context = caller_context(Purpose::Complete, Some(&Shell::Bash));
+        assert_eq!(context.purpose, Purpose::Complete as i32);
+        assert_eq!(context.shell, "Bash");
+        assert_eq!(
+            caller_context(Purpose::Chat, None).purpose,
+            Purpose::Chat as i32
+        );
+    }
+
+    #[test]
+    fn a_prompt_is_itself_unless_it_reads_stdin() {
+        assert_eq!(read_prompt("hi").unwrap(), "hi");
     }
 }

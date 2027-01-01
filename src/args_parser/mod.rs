@@ -39,11 +39,6 @@ pub enum Commands {
         prompt: String,
         #[arg(
             long,
-            help = "Answer with the shell command the prompt describes, as the ai: completion does"
-        )]
-        complete: bool,
-        #[arg(
-            long,
             help = "The shell the answer is typed into, such as bash, zsh or power-shell. Detected when unset"
         )]
         shell: Option<Shell>,
@@ -54,6 +49,19 @@ pub enum Commands {
         session: Option<String>,
         #[arg(long, help = "Clear the conversation before this prompt. Not used yet")]
         new_session: bool,
+    },
+    #[command(
+        arg_required_else_help = true,
+        about = "Answers with the shell command a prompt describes, as the ai: completion asks"
+    )]
+    Complete {
+        #[arg(short, long, help = "The prompt, use '-' for reading from stdin")]
+        prompt: String,
+        #[arg(
+            long,
+            help = "The shell the command is typed into, such as bash, zsh or power-shell. Detected when unset"
+        )]
+        shell: Option<Shell>,
     },
     #[command(
         arg_required_else_help = false,
