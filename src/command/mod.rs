@@ -70,7 +70,7 @@ pub async fn do_complete(args: &ParsedArgs) -> Result<(), CommandExecutionError>
 }
 
 async fn send(request: ChatRequest) -> Result<(), CommandExecutionError> {
-    client::chat(request)
+    client::send_request(request)
         .await
         .map(|reply| echo!(reply))
         .map_err(|e| CommandExecutionError::new(format!("{:#}", e)))

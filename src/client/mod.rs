@@ -45,7 +45,7 @@ pub struct DaemonStatus {
 }
 
 /// Sends a chat request, starting the daemon first if needed.
-pub async fn chat(request: ChatRequest) -> Result<String> {
+pub async fn send_request(request: ChatRequest) -> Result<String> {
     let mut client = ensure_daemon(&DaemonDir::open()?).await?;
     // Neither retried nor given a deadline: a call can be slow, and repeating
     // one that was already sent would pay for it twice.
@@ -143,8 +143,8 @@ async fn try_connect(dir: &DaemonDir) -> Result<(Client, DaemonState, PingRespon
         .connect()
         .await?;
     let token = TokenInterceptor(state.token.parse()?);
-    let mut client = MobiusClient::with_interceptor(channel, token)
-        .max_decoding_message_size(MAX_MESSAGE_SIZE);
+    let mut client =
+        MobiusClient::with_interceptor(channel, token).max_decoding_message_size(MAX_MESSAGE_SIZE);
     let pong = timeout(CONTROL_TIMEOUT, client.ping(PingRequest {}))
         .await??
         .into_inner();
