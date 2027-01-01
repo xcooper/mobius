@@ -52,8 +52,7 @@ pub struct Memory {
 
 impl Memory {
     /// Opens the directory, creating it if needed.
-    pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
-        let dir = dir.into();
+    pub fn open(dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(&dir).with_context(|| format!("can not create {}", dir.display()))?;
         // Closed to other users, which covers every conversation written in it.
         #[cfg(unix)]
