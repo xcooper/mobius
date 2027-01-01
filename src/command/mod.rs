@@ -1,8 +1,8 @@
 use crate::args_parser::{Commands, DaemonAction, ParsedArgs};
 use crate::config::{default_config, save_config};
-use crate::model::{HotKey, Shell};
-use crate::proto::{ChatRequest, ClientContext};
-use crate::utils::local_env::{get_cwd, get_shell};
+use crate::model::{HotKey, Shell, OS};
+use crate::proto::{ChatRequest, ClientContext, Purpose};
+use crate::utils::local_env::{get_cwd, get_os, get_os_release, get_shell, is_root};
 use crate::{client, echo, server, CommandExecutionError};
 use std::env;
 use std::io::{stdin, Read};
@@ -38,7 +38,8 @@ pub async fn do_init(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
 pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
     if let Commands::Chat {
         prompt,
-        system_prompt,
+        complete,
+        shell,
         session,
         new_session,
     } = &args.command
@@ -52,8 +53,7 @@ pub async fn do_chat(args: &ParsedArgs) -> Result<(), CommandExecutionError> {
         }
         let request = ChatRequest {
             prompt: user_prompt,
-            system_prompt: system_prompt.clone(),
-            context: Some(caller_context()),
+            context: Some(caller_context(*complete, shell.as_ref())),
             session: Some(session_name(session.as_deref())),
             reset_session: *new_session,
         };
@@ -132,14 +132,28 @@ fn session_from_device(device: &str) -> Option<String> {
 }
 
 /// What the daemon needs to know about the terminal this command runs in.
-fn caller_context() -> ClientContext {
-    let shell: &str = get_shell().map(Shell::into).unwrap_or("unknown");
+/// A completion is answered for the shell it is typed into; the daemon reads
+/// none of this itself, as it belongs to the caller and not to the daemon.
+fn caller_context(complete: bool, shell: Option<&Shell>) -> ClientContext {
+    let shell: &str = shell
+        .cloned()
+        .or_else(|| get_shell().ok())
+        .map(Shell::into)
+        .unwrap_or("unknown");
     ClientContext {
         cwd: get_cwd()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "unknown".to_string()),
         shell: shell.to_string(),
         path: env::var("PATH").unwrap_or_default(),
+        purpose: if complete {
+            Purpose::Complete
+        } else {
+            Purpose::Chat
+        } as i32,
+        os: get_os().map(OS::into).unwrap_or("unknown").to_string(),
+        os_release: get_os_release().unwrap_or_default(),
+        root: is_root(),
     }
 }
 

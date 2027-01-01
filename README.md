@@ -18,6 +18,8 @@ mobius init --provider gemini --api-key AIza... --model gemini-2.0-flash
 
 Enable AI-powered auto-completion triggered by the `CTRL+/` key with the prefix `ai:`. The AI-generated commands will consider your operating system.
 
+The completion script sends the prompt with `mobius chat --complete --shell <shell>`, and the daemon writes the system prompt from the shell and system the command runs in.
+
 [![asciicast](https://asciinema.org/a/MXys48AzqtkBTAfgd2jIK7eEj.svg)](https://asciinema.org/a/MXys48AzqtkBTAfgd2jIK7eEj)
 
 > Note: The AI-generated commands are based on public knowledge. Verify them before pressing ENTER.
@@ -63,6 +65,8 @@ You can also use it with other commands. For example, to ask the AI to explain a
 ```bash
 ls -l | mobius chat --prompt "Explain what these file permissions mean"
 ```
+
+The system prompt is written by the daemon for the shell and system the command runs in; a caller describes itself and sends no prompt of its own. `--complete` asks for the shell command a prompt describes instead of a reply.
 
 #### Sessions
 

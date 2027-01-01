@@ -11,8 +11,8 @@ pub enum Shell {
 impl From<Shell> for &str {
     fn from(value: Shell) -> Self {
         match value {
-            Shell::Zsh => "ZSH",
-            Shell::Bash => "BASH",
+            Shell::Zsh => "Zsh",
+            Shell::Bash => "Bash",
             Shell::PowerShell => "PowerShell",
         }
     }

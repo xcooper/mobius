@@ -1,13 +1,12 @@
+use crate::agent::prompt;
 use crate::config::{load_config, Config};
 use crate::daemon::VERSION;
 use crate::llm::{ToolEnv, LLM};
-use crate::model::OS;
 use crate::proto::mobius_server::Mobius;
 use crate::proto::{
     ChatRequest, ChatResponse, ClientContext, PingRequest, PingResponse, ShutdownRequest,
     ShutdownResponse,
 };
-use crate::utils::local_env::get_os;
 use std::path::PathBuf;
 use tokio::sync::watch;
 use tonic::{Request, Response, Status};
@@ -49,17 +48,15 @@ impl Mobius for MobiusService {
     async fn chat(&self, request: Request<ChatRequest>) -> Result<Response<ChatResponse>, Status> {
         // The session fields are not used until memory is wired into the agent.
         let ChatRequest {
-            prompt,
-            system_prompt,
-            context,
-            ..
+            prompt, context, ..
         } = request.into_inner();
         let context = context.unwrap_or_default();
         // Read every time, so `mobius init` applies without a restart.
         let config = load_config().await.map_err(|e| {
             Status::failed_precondition(error_text(format!("can not load config: {}", e)))
         })?;
-        let system_prompt = system_prompt.unwrap_or_else(|| default_sys_prompt(&context));
+        // Written here from the caller's context, never sent by the caller.
+        let system_prompt = prompt::system_prompt(&context);
         let llm = (self.llm_factory)(config, tool_env(context))
             .map_err(|e| Status::failed_precondition(error_text(format!("{:#}", e))))?;
         let text = llm
@@ -75,14 +72,6 @@ fn tool_env(context: ClientContext) -> ToolEnv {
         path: Some(context.path).filter(|p| !p.is_empty()),
         cwd: Some(PathBuf::from(context.cwd)),
     }
-}
-
-fn default_sys_prompt(context: &ClientContext) -> String {
-    let os: &str = get_os().map(OS::into).unwrap_or("unknown");
-    format!(
-        "You are a {} command expert on {}. The current directory is {:?}.",
-        context.shell, os, context.cwd,
-    )
 }
 
 /// Shortens a message to fit in the HTTP/2 headers that carry a gRPC status.

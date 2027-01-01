@@ -24,18 +24,36 @@ message ShutdownRequest {}
 
 message ShutdownResponse {}
 
-// The caller's environment. The daemon's own belongs to whichever terminal
-// happened to start it.
+// What the caller wants from an answer.
+enum Purpose {
+  // A reply in a conversation.
+  CHAT = 0;
+  // The command line the caller is typing, as the `ai:` completion asks.
+  COMPLETE = 1;
+}
+
+// The caller's environment, which picks and fills the system prompt. The
+// daemon's own environment belongs to whichever terminal happened to start it.
 message ClientContext {
   string cwd = 1;
   string shell = 2;
   string path = 3;
+  // What the answer is for.
+  Purpose purpose = 4;
+  // The caller's operating system, such as `MacOS`.
+  string os = 5;
+  // Its release name, such as `macOS Sequoia`. Empty when unknown.
+  string os_release = 6;
+  // Whether the caller runs as root, which changes the commands that work.
+  bool root = 7;
 }
 
+// The system prompt is not the caller's to send: the daemon writes it from
+// `context`.
 message ChatRequest {
   string prompt = 1;
-  // Replaces the default system prompt.
-  optional string system_prompt = 2;
+  // The system prompt a caller once sent, removed so the daemon owns it.
+  reserved 2;
   ClientContext context = 3;
   // The conversation to continue. Unset means the default session.
   optional string session = 4;

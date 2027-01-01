@@ -37,8 +37,16 @@ pub enum Commands {
     Chat {
         #[arg(short, long, help = "The prompt, use '-' for reading from stdin")]
         prompt: String,
-        #[arg(short, long, help = "The system prompt")]
-        system_prompt: Option<String>,
+        #[arg(
+            long,
+            help = "Answer with the shell command the prompt describes, as the ai: completion does"
+        )]
+        complete: bool,
+        #[arg(
+            long,
+            help = "The shell the answer is typed into, such as bash, zsh or power-shell. Detected when unset"
+        )]
+        shell: Option<Shell>,
         #[arg(
             long,
             help = "The conversation to continue. Defaults to $MOBIUS_SESSION, else to the current terminal. Not used yet"
