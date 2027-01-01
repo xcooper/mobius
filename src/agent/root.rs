@@ -10,6 +10,7 @@ pub async fn chat_agent(context: &ClientContext) -> Result<Agent> {
     let agent = AgentBuilder::new(get_llm().await?)
         .preamble(prompt::system_prompt(context))
         .memory(memory)
+        .default_max_turns(4)
         .build();
     Ok(agent)
 }
